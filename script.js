@@ -1,12 +1,205 @@
-// Após publicar o backend, coloque a URL dele aqui, sem barra no final.
-const API_URL='http://localhost:3000';
-const $=id=>document.getElementById(id);
-let musicas=[],editando=null;
-const aviso=(texto)=>{$('status').textContent=texto};
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function carregar(){try{const r=await fetch(`${API_URL}/musicas`);if(!r.ok)throw Error('Falha ao consultar músicas');musicas=await r.json();aviso('');mostrar()}catch(e){aviso('Não foi possível conectar à API. Confira se o backend está ligado e a URL está correta.');$('lista').innerHTML='<div class="empty">Sem conexão com o servidor.</div>'}}
-function mostrar(){const q=$('busca').value.toLowerCase();const dados=musicas.filter(m=>`${m.titulo} ${m.artista}`.toLowerCase().includes(q));$('total').textContent=musicas.length;$('lista').innerHTML=dados.length?dados.map(m=>`<article class="song"><div class="song-main"><div class="note">♫</div><div><strong>${esc(m.titulo)}</strong><small>${esc(m.artista)}${m.album?' • '+esc(m.album):''}${m.genero?' • '+esc(m.genero):''}${m.ano?' • '+esc(m.ano):''}</small></div></div><div class="actions"><button data-edit="${m.id}">Editar</button><button class="danger" data-delete="${m.id}">Excluir</button></div></article>`).join(''):'<div class="empty">Nenhuma música encontrada. Adicione sua primeira música!</div>'}
-function limpar(){editando=null;$('form').reset();$('form-title').textContent='Adicionar música';$('submit').textContent='+ Adicionar música';$('cancel').hidden=true}
-$('form').addEventListener('submit',async e=>{e.preventDefault();const body={titulo:$('titulo').value,artista:$('artista').value,album:$('album').value,genero:$('genero').value,ano:$('ano').value?Number($('ano').value):null};try{const r=await fetch(`${API_URL}/musicas${editando?'/'+editando:''}`,{method:editando?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error((await r.json()).erro||'Erro ao salvar');limpar();await carregar();aviso('Música salva com sucesso!')}catch(err){aviso(err.message)}});
-$('lista').addEventListener('click',async e=>{const id=e.target.dataset.edit||e.target.dataset.delete;if(!id)return;const m=musicas.find(x=>String(x.id)===id);if(!m)return;if(e.target.dataset.edit){editando=id;for(const k of ['titulo','artista','album','genero','ano'])$(k).value=m[k]??'';$('form-title').textContent='Editar música';$('submit').textContent='Salvar alterações';$('cancel').hidden=false;window.scrollTo({top:0,behavior:'smooth'});return}if(!confirm(`Excluir "${m.titulo}"?`))return;try{const r=await fetch(`${API_URL}/musicas/${id}`,{method:'DELETE'});if(!r.ok)throw Error('Não foi possível excluir');await carregar();aviso('Música excluída!')}catch(err){aviso(err.message)}});
-$('cancel').addEventListener('click',limpar);$('busca').addEventListener('input',mostrar);carregar();
+
+const API = 'https://backend-gamma-eight-12.vercel.app/musicas';
+
+const lista = document.getElementById('lista');
+const form = document.getElementById('form');
+const busca = document.getElementById('busca');
+const status = document.getElementById('status');
+
+let musicas = [];
+let editando = null;
+
+function mensagem(texto, erro = false) {
+    status.textContent = texto;
+    status.style.color = erro ? '#ff8585' : '#1ed760';
+}
+
+async function requisicao(url, opcoes = {}) {
+    const resposta = await fetch(url, opcoes);
+    const dados = await resposta.json();
+
+    if (!resposta.ok) {
+        throw new Error(dados.erro || 'Erro na operação');
+    }
+
+    return dados;
+}
+
+async function carregar() {
+    try {
+        musicas = await requisicao(API);
+        atualizarEstatisticas();
+        renderizar();
+    } catch (erro) {
+        mensagem('Erro ao carregar músicas.', true);
+    }
+}
+
+function atualizarEstatisticas() {
+    document.getElementById('total').textContent =
+        musicas.length;
+
+    document.getElementById('total-artistas').textContent =
+        new Set(musicas.map(m => m.artista.toLowerCase())).size;
+
+    document.getElementById('total-generos').textContent =
+        new Set(musicas.map(m => m.genero.toLowerCase())).size;
+}
+
+function renderizar() {
+    const pesquisa = busca.value.toLowerCase().trim();
+
+    const filtradas = musicas.filter(m =>
+        `${m.titulo} ${m.artista} ${m.genero} ${m.ano}`
+            .toLowerCase()
+            .includes(pesquisa)
+    );
+
+    lista.replaceChildren();
+
+    if (filtradas.length === 0) {
+        const linha = lista.insertRow();
+        const celula = linha.insertCell();
+
+        celula.colSpan = 7;
+        celula.className = 'empty';
+        celula.textContent = 'Nenhuma música encontrada.';
+        return;
+    }
+
+    filtradas.forEach((musica, indice) => {
+        const linha = lista.insertRow();
+
+        const valores = [
+            indice + 1,
+            musica.titulo,
+            musica.artista,
+            musica.genero,
+            musica.ano,
+            musica.duracao
+        ];
+
+        valores.forEach(valor => {
+            linha.insertCell().textContent = valor;
+        });
+
+        const acoes = linha.insertCell();
+
+        const editar = document.createElement('button');
+        editar.textContent = 'Editar';
+        editar.onclick = () => editarMusica(musica);
+
+        const excluir = document.createElement('button');
+        excluir.textContent = 'Excluir';
+        excluir.className = 'danger';
+        excluir.onclick = () => excluirMusica(musica.id);
+
+        acoes.append(editar, excluir);
+    });
+}
+
+form.addEventListener('submit', async evento => {
+    evento.preventDefault();
+
+    const musica = {
+        titulo: document.getElementById('titulo').value.trim(),
+        artista: document.getElementById('artista').value.trim(),
+        genero: document.getElementById('genero').value.trim(),
+        ano: Number(document.getElementById('ano').value),
+        duracao: Number(document.getElementById('duracao').value)
+    };
+
+    const atualizando = editando !== null;
+
+    try {
+        await requisicao(
+            atualizando ? `${API}/${editando}` : API,
+            {
+                method: atualizando ? 'PUT' : 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(musica)
+            }
+        );
+
+        limparFormulario();
+        await carregar();
+
+        mensagem(
+            atualizando
+                ? 'Música atualizada com sucesso!'
+                : 'Música cadastrada com sucesso!'
+        );
+
+        document.getElementById('biblioteca')
+            .scrollIntoView({ behavior: 'smooth' });
+
+    } catch (erro) {
+        mensagem(erro.message, true);
+        alert(erro.message);
+    }
+});
+
+function editarMusica(musica) {
+    editando = musica.id;
+
+    document.getElementById('titulo').value = musica.titulo;
+    document.getElementById('artista').value = musica.artista;
+    document.getElementById('genero').value = musica.genero;
+    document.getElementById('ano').value = musica.ano;
+    document.getElementById('duracao').value = musica.duracao;
+
+    document.getElementById('form-title').textContent =
+        'Editar música';
+
+    document.getElementById('submit').textContent =
+        'Salvar alterações';
+
+    document.getElementById('cancel').hidden = false;
+
+    document.getElementById('cadastro')
+        .scrollIntoView({ behavior: 'smooth' });
+}
+
+async function excluirMusica(id) {
+    if (!confirm('Deseja realmente excluir esta música?')) {
+        return;
+    }
+
+    try {
+        await requisicao(`${API}/${id}`, {
+            method: 'DELETE'
+        });
+
+        if (editando === id) {
+            limparFormulario();
+        }
+
+        await carregar();
+        mensagem('Música excluída com sucesso!');
+
+    } catch (erro) {
+        mensagem(erro.message, true);
+    }
+}
+
+function limparFormulario() {
+    editando = null;
+    form.reset();
+
+    document.getElementById('form-title').textContent =
+        'Adicionar nova música';
+
+    document.getElementById('submit').textContent =
+        'Salvar música';
+
+    document.getElementById('cancel').hidden = true;
+}
+
+document.getElementById('cancel')
+    .addEventListener('click', limparFormulario);
+
+busca.addEventListener('input', renderizar);
+
+carregar();
